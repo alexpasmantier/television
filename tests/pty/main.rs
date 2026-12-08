@@ -12,3 +12,5 @@ mod search;
 mod selection;
 mod subcommands;
 mod ui;
+
+mod query;

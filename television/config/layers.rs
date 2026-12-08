@@ -545,6 +545,8 @@ impl ConfigLayers {
             channel_description,
             channel_requirements,
             // source
+            channel_source_query: self.channel_cli.source_query
+                || self.channel.source.query,
             channel_source_command,
             channel_source_entry_delimiter,
             channel_source_ansi,
@@ -553,6 +555,8 @@ impl ConfigLayers {
             // preview
             channel_preview_command,
             channel_preview_offset,
+            channel_preview_query: self.channel_cli.preview_query
+                || self.channel.preview.as_ref().is_some_and(|p| p.query),
             channel_preview_cached,
             // actions
             channel_actions,
@@ -655,6 +659,7 @@ pub struct MergedConfig {
     pub channel_requirements: Vec<BinaryRequirement>,
     // source
     pub channel_source_command: CommandSpec,
+    pub channel_source_query: bool,
     pub channel_source_entry_delimiter: Option<char>,
     pub channel_source_ansi: bool,
     pub channel_source_display: Option<Template>,
@@ -663,6 +668,7 @@ pub struct MergedConfig {
     pub channel_preview_command: Option<CommandSpec>,
     pub channel_preview_offset: Option<Template>,
     pub channel_preview_cached: bool,
+    pub channel_preview_query: bool,
     pub channel_actions: FxHashMap<String, ActionSpec>,
     /// Whether frecency is enabled for the current channel (per-channel override)
     pub channel_frecency: bool,

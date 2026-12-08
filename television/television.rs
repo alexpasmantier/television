@@ -85,6 +85,10 @@ pub struct Television {
     pub rc_picker: Picker<CableEntry>,
     pub ap_picker: Picker<ActionEntry>,
     pub preview_state: PreviewState,
+    cancelled_query_sources: Vec<tokio::task::JoinHandle<()>>,
+    query_preview_index: usize,
+    query_preview_request: Option<(String, String, std::time::Instant)>,
+    query_preview_observed: Option<(String, String, std::time::Instant)>,
     /// Scroll offset of the help panel when its content overflows the pane
     pub help_panel_scroll: u16,
     pub preview_handles:
@@ -190,6 +194,7 @@ impl Television {
         // input query
         let input_query =
             merged_config.input.as_deref().unwrap_or(EMPTY_STRING);
+        channel.enable_query(merged_config.channel_source_query, input_query);
         channel.find(input_query);
 
         let preview_state = PreviewState::new(
@@ -225,6 +230,10 @@ impl Television {
             rc_picker: Picker::default(),
             ap_picker: Picker::default(),
             preview_state,
+            cancelled_query_sources: Vec::new(),
+            query_preview_index: 0,
+            query_preview_request: None,
+            query_preview_observed: None,
             help_panel_scroll: 0,
             preview_handles,
             app_metadata: Arc::new(app_metadata),
@@ -323,10 +332,15 @@ impl Television {
     pub fn change_channel(&mut self, channel_prototype: &ChannelPrototype) {
         // shutdown the current channel and reset state
         self.preview_state.reset();
+        self.query_preview_index = 0;
+        self.query_preview_request = None;
+        self.query_preview_observed = None;
         self.reset_picker_selection();
         self.reset_picker_input();
         self.current_pattern = EMPTY_STRING.to_string();
         self.channel.shutdown();
+        self.cancelled_query_sources
+            .extend(self.channel.take_cancelled_sources());
         if let Some((sender, _)) = &self.preview_handles {
             sender
                 .send(PreviewRequest::Shutdown)
@@ -388,7 +402,18 @@ impl Television {
             self.notify.clone(),
         );
         self.was_running = true;
+        self.channel
+            .enable_query(self.merged_config.channel_source_query, "");
         self.channel.load();
+    }
+
+    pub async fn stop_query_sources(&mut self) {
+        self.channel.stop_query_source();
+        self.cancelled_query_sources
+            .extend(self.channel.take_cancelled_sources());
+        for handle in self.cancelled_query_sources.drain(..) {
+            let _ = handle.await;
+        }
     }
 
     pub fn find(&mut self, pattern: &str) {
@@ -666,13 +691,69 @@ impl Television {
                 // FIXME: this can't only rely on raw (ex: lines numbers may change for text
                 // but we don't want to regenerate the preview if the file is the same)
                 // NOTE: this is fine for now since we'll get a cache hit if cache is enabled
-                if selected_entry.raw != self.preview_state.preview.entry_raw {
-                    sender.send(PreviewRequest::Preview(Ticket::new(
-                        selected_entry.clone(),
-                    )))?;
+                let query = self
+                    .merged_config
+                    .channel_preview_query
+                    .then(|| self.current_pattern.clone());
+                let command_changed = query.is_some()
+                    && self.preview_state.preview.preview_index
+                        != self.query_preview_index;
+                let query_changed = self.preview_state.preview.query != query;
+                let entry_changed =
+                    selected_entry.raw != self.preview_state.preview.entry_raw;
+                let now = std::time::Instant::now();
+                let ready = if let Some(query) = &query {
+                    let observed =
+                        self.query_preview_observed.get_or_insert_with(|| {
+                            (selected_entry.raw.clone(), query.clone(), now)
+                        });
+                    if observed.0 != selected_entry.raw || observed.1 != *query
+                    {
+                        *observed =
+                            (selected_entry.raw.clone(), query.clone(), now);
+                    }
+                    now.duration_since(observed.2)
+                        >= Duration::from_millis(120)
+                } else {
+                    true
+                };
+                let pending = query.as_ref().is_some_and(|query| {
+                    self.query_preview_request.as_ref().is_some_and(
+                        |(entry, pending_query, at)| {
+                            entry == &selected_entry.raw
+                                && pending_query == query
+                                && now.duration_since(*at)
+                                    < Duration::from_secs(4)
+                        },
+                    )
+                });
+                if (entry_changed || query_changed || command_changed)
+                    && ready
+                    && !pending
+                {
+                    sender.send(PreviewRequest::Preview(
+                        Ticket::new(selected_entry.clone())
+                            .with_query(query.clone()),
+                    ))?;
+                    if let Some(query) = &query {
+                        self.query_preview_request = Some((
+                            selected_entry.raw.clone(),
+                            query.clone(),
+                            now,
+                        ));
+                    }
                 }
                 // try to receive a preview update
-                if let Ok(preview) = receiver.try_recv() {
+                while let Ok(preview) = receiver.try_recv() {
+                    if query.is_some()
+                        && (preview.entry_raw != selected_entry.raw
+                            || preview.query != query
+                            || preview.preview_index
+                                != self.query_preview_index)
+                    {
+                        continue;
+                    }
+                    self.query_preview_request = None;
                     let initial_scroll = Self::calculate_scroll(
                         &preview,
                         self.ui_state.layout.preview_window.as_ref(),
@@ -682,6 +763,8 @@ impl Television {
                 }
             }
         } else {
+            self.query_preview_request = None;
+            self.query_preview_observed = None;
             self.preview_state.reset();
         }
         Ok(())
@@ -947,6 +1030,17 @@ impl Television {
         if self.mode == Mode::Channel
             && let Some((sender, _)) = &self.preview_handles
         {
+            if self.merged_config.channel_preview_query {
+                self.query_preview_index = (self.query_preview_index + 1)
+                    % self
+                        .merged_config
+                        .channel_preview_command
+                        .as_ref()
+                        .unwrap()
+                        .inner
+                        .len();
+                self.query_preview_request = None;
+            }
             sender.send(PreviewRequest::CycleCommand).expect(
                 "Failed to send cycle preview command request to previewer",
             );
@@ -1369,3 +1463,7 @@ mod test {
         );
     }
 }
+
+#[cfg(all(test, unix))]
+#[path = "query_tests.rs"]
+mod query_tests;

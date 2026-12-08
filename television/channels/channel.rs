@@ -40,6 +40,8 @@ pub struct Channel<P: EntryProcessor> {
     selected: FxHashSet<u32>,
     crawl_handle: Option<tokio::task::JoinHandle<()>>,
     current_source_index: usize,
+    query: Option<String>,
+    cancelled_sources: Vec<tokio::task::JoinHandle<()>>,
     /// Indicates if the channel is currently reloading to prevent UI flickering
     /// by delaying the rendering of a new frame.
     pub reloading: Arc<AtomicBool>,
@@ -92,6 +94,8 @@ impl<P: EntryProcessor> Channel<P> {
             selected: HashSet::with_hasher(FxBuildHasher),
             crawl_handle: None,
             current_source_index,
+            query: None,
+            cancelled_sources: Vec::new(),
             reloading: Arc::new(AtomicBool::new(false)),
             is_stdin,
         }
@@ -100,6 +104,7 @@ impl<P: EntryProcessor> Channel<P> {
     pub fn load(&mut self) {
         let injector = self.matcher.injector();
         let processor = self.processor.clone();
+        let query = self.query.clone();
         let crawl_handle = if self.is_stdin {
             tokio::spawn(load_stdin_candidates(
                 self.source_entry_delimiter,
@@ -107,12 +112,13 @@ impl<P: EntryProcessor> Channel<P> {
                 injector,
             ))
         } else {
-            tokio::spawn(load_candidates(
+            tokio::spawn(load_query_candidates(
                 self.source_command.clone(),
                 self.source_entry_delimiter,
                 self.current_source_index,
                 processor,
                 injector,
+                query,
             ))
         };
         self.crawl_handle = Some(crawl_handle);
@@ -123,7 +129,9 @@ impl<P: EntryProcessor> Channel<P> {
             debug!("Stdin channel cannot be reloaded, skipping.");
             return;
         }
-        if self.reloading.load(std::sync::atomic::Ordering::Relaxed) {
+        if self.query.is_none()
+            && self.reloading.load(std::sync::atomic::Ordering::Relaxed)
+        {
             debug!("Reload already in progress, skipping.");
             return;
         }
@@ -134,6 +142,10 @@ impl<P: EntryProcessor> Channel<P> {
             && !handle.is_finished()
         {
             handle.abort();
+            if self.query.is_some() {
+                self.cancelled_sources.retain(|h| !h.is_finished());
+                self.cancelled_sources.push(handle);
+            }
         }
         self.matcher.restart();
         self.selected.clear();
@@ -160,8 +172,37 @@ impl<P: EntryProcessor> Channel<P> {
             .name()
     }
 
+    pub fn take_cancelled_sources(
+        &mut self,
+    ) -> Vec<tokio::task::JoinHandle<()>> {
+        std::mem::take(&mut self.cancelled_sources)
+    }
+
+    pub fn stop_query_source(&mut self) {
+        if self.query.is_some() {
+            self.shutdown();
+        }
+    }
+
+    pub fn enable_query(&mut self, enabled: bool, initial: &str) {
+        if enabled && self.is_stdin {
+            crate::errors::cli_parsing_error_exit(
+                "Query-aware sources require a reloadable command, not stdin",
+            );
+        }
+        self.query = enabled.then(|| initial.to_string());
+    }
+
     pub fn find(&mut self, pattern: &str) {
-        self.matcher.find(pattern);
+        if let Some(query) = &mut self.query {
+            if query != pattern {
+                *query = pattern.to_string();
+                self.reload();
+            }
+            self.matcher.find("");
+        } else {
+            self.matcher.find(pattern);
+        }
     }
 
     pub fn results(&mut self, num_entries: u32, offset: u32) -> Vec<Entry> {
@@ -252,6 +293,10 @@ impl<P: EntryProcessor> Channel<P> {
     pub fn shutdown(&mut self) {
         if let Some(handle) = self.crawl_handle.take() {
             handle.abort();
+            if self.query.is_some() {
+                self.cancelled_sources.retain(|h| !h.is_finished());
+                self.cancelled_sources.push(handle);
+            }
         }
         self.matcher.restart();
         self.selected.clear();
@@ -309,8 +354,27 @@ pub async fn load_candidates<P: EntryProcessor>(
     command: CommandSpec,
     entry_delimiter: Option<char>,
     command_index: usize,
+    processor: P,
+    injector: Injector<P::Data>,
+) {
+    load_query_candidates(
+        command,
+        entry_delimiter,
+        command_index,
+        processor,
+        injector,
+        None,
+    )
+    .await;
+}
+
+async fn load_query_candidates<P: EntryProcessor>(
+    command: CommandSpec,
+    entry_delimiter: Option<char>,
+    command_index: usize,
     mut processor: P,
     injector: Injector<P::Data>,
+    query: Option<String>,
 ) {
     debug!("Loading candidates from command: {:?}", command);
     let mut std_command = shell_command(
@@ -320,12 +384,36 @@ pub async fn load_candidates<P: EntryProcessor>(
         command.shell,
     );
     std_command.stdout(Stdio::piped()).stderr(Stdio::piped());
+    if let Some(query) = &query {
+        // Debounce typing without ever interpolating input into shell syntax.
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        std_command.env("TV_QUERY", query);
+    }
     let mut child = TokioCommand::from(std_command)
         // Kill the source process when the reader task is dropped (reload,
         // channel switch, quit) instead of letting it run to completion
         .kill_on_drop(true)
         .spawn()
         .expect("failed to execute process"); // FIXME: handle error
+
+    if query.is_some() {
+        match child.wait_with_output().await {
+            Ok(output) if output.status.success() => {
+                let delimiter =
+                    entry_delimiter.map(|d| d as u8).unwrap_or(NEWLINE_CHAR);
+                injector.push_batch(process_chunk(
+                    &output.stdout,
+                    &mut processor,
+                    delimiter,
+                ));
+            }
+            Ok(output) => {
+                tracing::warn!("Query source exited with {}", output.status);
+            }
+            Err(error) => tracing::warn!("Query source failed: {error}"),
+        }
+        return;
+    }
 
     if let Some(out) = child.stdout.take() {
         let delimiter = entry_delimiter
@@ -615,6 +703,7 @@ impl ChannelKind {
     // Generate all mutable delegation methods
     delegate_to_channel!(mut
         load() -> (),
+        enable_query(enabled: bool, initial: &str) -> (),
         reload() -> (),
         find(pattern: &str) -> (),
         results(num_entries: u32, offset: u32) -> Vec<Entry>,
@@ -623,6 +712,8 @@ impl ChannelKind {
         toggle_selection_all() -> (),
         cycle_sources() -> (),
         shutdown() -> (),
+        stop_query_source() -> (),
+        take_cancelled_sources() -> Vec<tokio::task::JoinHandle<()>>,
     );
 
     // Generate all immutable delegation methods
@@ -651,6 +742,130 @@ mod tests {
     use crate::utils::ansi::StyleRuns;
 
     const MATCHER_TEST_THREADS: usize = 1;
+
+    #[cfg(unix)]
+    fn query_channel(command: &str) -> Channel<PlainProcessor> {
+        let spec: SourceSpec =
+            toml::from_str(&format!("command = {:?}", command)).unwrap();
+        Channel::new(
+            spec.command,
+            None,
+            None,
+            false,
+            true,
+            MatcherConfig::default(),
+            PlainProcessor,
+            None,
+            false,
+            Arc::new(|| {}),
+        )
+    }
+
+    #[cfg(unix)]
+    async fn settle(channel: &Channel<PlainProcessor>) {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while channel.running() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            channel.wait_for_idle();
+        })
+        .await
+        .unwrap();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn query_source_owns_matching_and_empty_output_is_empty() {
+        let mut ch = query_channel(
+            "if [ \"$TV_QUERY\" != none ]; then printf 'body-only-result\\n'; fi",
+        );
+        ch.enable_query(true, "term-absent-from-row");
+        ch.find("term-absent-from-row");
+        ch.load();
+        settle(&ch).await;
+        assert_eq!(ch.results(10, 0)[0].raw, "body-only-result");
+        ch.toggle_selection(0);
+        ch.find("none");
+        assert!(ch.selected().is_empty());
+        assert_eq!(ch.result_count(), 0);
+        settle(&ch).await;
+        assert_eq!(ch.total_count(), 0);
+        ch.find("");
+        settle(&ch).await;
+        assert_eq!(ch.results(10, 0)[0].raw, "body-only-result");
+        ch.shutdown();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn query_source_supersedes_slow_source_and_stale_injector() {
+        let mut ch = query_channel(
+            "if [ \"$TV_QUERY\" = slow ]; then sleep 1; fi; printf '%s\\n' \"$TV_QUERY\"",
+        );
+        ch.enable_query(true, "slow");
+        ch.load();
+        tokio::time::sleep(Duration::from_millis(180)).await;
+        let stale = ch.matcher.injector();
+        ch.find("discarded");
+        ch.find("latest");
+        stale.push((), "stale-batch".into());
+        settle(&ch).await;
+        assert_eq!(
+            ch.results(10, 0)
+                .iter()
+                .map(|e| e.raw.as_str())
+                .collect::<Vec<_>>(),
+            ["latest"]
+        );
+        ch.shutdown();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn query_source_failure_does_not_become_a_candidate() {
+        let mut ch = query_channel("printf failure >&2; exit 1");
+        ch.enable_query(true, "query");
+        ch.load();
+        settle(&ch).await;
+        assert_eq!(ch.total_count(), 0);
+        ch.shutdown();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn query_source_environment_is_exact_and_not_shell_code() {
+        let mut ch = query_channel("printf '%s' \"$TV_QUERY\"");
+        let query = "'\" $(exit 7) `exit 9`; $HOME λ";
+        ch.source_command
+            .env
+            .insert("TV_QUERY".into(), "overridden".into());
+        ch.enable_query(true, query);
+        ch.load();
+        settle(&ch).await;
+        assert_eq!(ch.results(10, 0)[0].raw, query);
+        ch.shutdown();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn query_source_cycle_and_reload_keep_current_query() {
+        let mut ch = query_channel("printf 'first:%s' \"$TV_QUERY\"");
+        ch.source_command.inner.push(
+            Template::parse("printf 'second:%s' \"$TV_QUERY\"")
+                .unwrap()
+                .into(),
+        );
+        ch.enable_query(true, "current");
+        ch.load();
+        settle(&ch).await;
+        ch.cycle_sources();
+        settle(&ch).await;
+        assert_eq!(ch.results(10, 0)[0].raw, "second:current");
+        ch.reload();
+        settle(&ch).await;
+        assert_eq!(ch.results(10, 0)[0].raw, "second:current");
+        ch.shutdown();
+    }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
     async fn test_load_candidates_default_delimiter() {

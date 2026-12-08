@@ -66,6 +66,7 @@ pub struct ChannelCli {
     // Channel and source configuration
     pub channel: Option<String>,
     pub source_command: Option<Template>,
+    pub source_query: bool,
     pub source_display: Option<Template>,
     pub source_output: Option<Template>,
     pub source_entry_delimiter: Option<char>,
@@ -75,6 +76,7 @@ pub struct ChannelCli {
 
     // Preview configuration
     pub preview_command: Option<Template>,
+    pub preview_query: bool,
     pub preview_offset: Option<Template>,
     pub cache_preview: Option<bool>,
     pub no_preview: bool,
@@ -246,6 +248,11 @@ pub fn post_process(
     // Validate interdependent flags for ad-hoc mode (when no channel is specified)
     // This ensures ad-hoc channels have all necessary components to function properly
     validate_adhoc_mode_constraints(&cli, readable_stdin);
+    if cli.source_query && readable_stdin {
+        cli_parsing_error_exit(
+            "--source-query requires a reloadable source command, not stdin",
+        );
+    }
 
     // Validate width flag requires inline or height
     if cli.width.is_some() && !cli.inline && cli.height.is_none() {
@@ -331,6 +338,7 @@ pub fn post_process(
             // Channel and source configuration
             channel,
             source_command,
+            source_query: cli.source_query,
             source_display,
             source_output,
             source_entry_delimiter,
@@ -342,6 +350,7 @@ pub fn post_process(
 
             // Preview configuration
             preview_command,
+            preview_query: cli.preview_query,
             preview_offset,
             cache_preview,
             no_preview: cli.no_preview,
@@ -438,6 +447,7 @@ fn validate_adhoc_mode_constraints(cli: &Cli, readable_stdin: bool) {
     // Validate source-related flags in ad-hoc mode
     if cli.source_command.is_none() && !readable_stdin {
         let source_flags = [
+            ("--source-query", cli.source_query),
             ("--source-display", cli.source_display.is_some()),
             ("--source-output", cli.source_output.is_some()),
             ("--preview-command", cli.preview_command.is_some()),
@@ -457,6 +467,7 @@ fn validate_adhoc_mode_constraints(cli: &Cli, readable_stdin: bool) {
     // Validate preview-related flags in ad-hoc mode
     if cli.preview_command.is_none() {
         let preview_flags = [
+            ("--preview-query", cli.preview_query),
             ("--preview-offset", cli.preview_offset.is_some()),
             ("--preview-size", cli.preview_size.is_some()),
             ("--preview-header", cli.preview_header.is_some()),

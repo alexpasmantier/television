@@ -44,7 +44,9 @@ impl PreviewState {
         let content_changed =
             !Arc::ptr_eq(&self.preview.content, &preview.content)
                 && self.preview.content != preview.content;
-        if self.preview.entry_raw != preview.entry_raw
+        if self.preview.query != preview.query
+            || self.preview.preview_index != preview.preview_index
+            || self.preview.entry_raw != preview.entry_raw
             || content_changed
             || self.preview.target_line != preview.target_line
         {
@@ -70,7 +72,7 @@ impl PreviewState {
             .target_line
             .map(|line| line.saturating_sub(self.scroll));
 
-        PreviewState::new(
+        let mut state = PreviewState::new(
             self.enabled,
             Preview::new(
                 self.preview.entry_raw.clone(),
@@ -84,6 +86,8 @@ impl PreviewState {
                 self.preview.preview_count,
             ),
             self.scroll,
-        )
+        );
+        state.preview.query.clone_from(&self.preview.query);
+        state
     }
 }

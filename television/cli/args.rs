@@ -42,6 +42,11 @@ pub struct Cli {
     )]
     pub source_command: Option<String>,
 
+    /// Reload the source on query changes, passing `TV_QUERY` in its environment.
+    /// The source performs matching; sorting is controlled by the usual channel options.
+    #[arg(long, help_heading = "Source")]
+    pub source_query: bool,
+
     /// Whether tv should extract and parse ANSI style codes from the source command output.
     ///
     /// This is useful when the source command outputs colored text or other ANSI styles and you
@@ -131,6 +136,10 @@ pub struct Cli {
         help_heading = "Preview"
     )]
     pub preview_command: Option<String>,
+
+    /// Refresh the preview on query changes, passing `TV_QUERY` in its environment.
+    #[arg(long, conflicts_with = "no_preview", help_heading = "Preview")]
+    pub preview_query: bool,
 
     /// Preview header template
     ///

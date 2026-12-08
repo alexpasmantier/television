@@ -59,6 +59,7 @@ Defines what data the channel searches through.
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
 | `command` | string, string[], `{name, run}`, or array thereof | Yes | Command(s) that produce entries. Entries may be bare strings or `{ name = "...", run = "..." }` tables; names appear in the results panel header when cycling |
+| `query` | boolean | No | Reload on input changes and delegate matching to the command via `TV_QUERY` (default: false) |
 | `ansi` | boolean | No | Parse ANSI escape codes (default: false) |
 | `display` | string | No | Template for display (incompatible with `ansi = true`) |
 | `output` | string | No | Template for final output |
@@ -132,6 +133,38 @@ watch = 2.0  # Reload every 2 seconds
 command = "docker ps"
 ```
 
+### Query-aware Source Commands
+
+Set `source.query = true` (or pass `--source-query`) to let an external command
+perform matching. Television passes the complete current input in the `TV_QUERY`
+process environment, including an empty string at startup or when input is cleared.
+The input remains visible, but Television does not fuzzy-filter the returned rows
+again. Existing `no_sort` and `frecency` settings still control their ordering.
+
+```toml
+[source]
+command = 'exec my-search-helper'
+query = true
+no_sort = true
+frecency = false
+```
+
+The helper reads `TV_QUERY` as data, for example `printf '%s\n' "$TV_QUERY"` in
+Bash. Television supplies it directly in the child environment, overriding any
+configured or inherited value; it is never substituted into the command template.
+Do not `eval` it or construct shell code from it in the helper.
+
+Requests are debounced for 120 ms. A changed query immediately invalidates old
+candidates and selection and cancels the previous source. Query-aware commands
+must terminate: stdout and stderr are buffered in memory, and stdout is published after a successful exit. Empty
+stdout means zero candidates, and a failed command leaves no candidates (its exit
+status is logged). Reload, watch and source cycling use the current query.
+One-shot stdin sources cannot use `--source-query`.
+
+Television cancels directly spawned source processes on replacement/exit. Helpers
+should `exec` their search program or manage their own descendants; this is not a
+process-tree supervisor.
+
 ### Custom Delimiter
 
 ```toml
@@ -151,6 +184,7 @@ Defines how to preview entries.
 | `shell` | string | No | Shell used to run the command (see `[source]`) |
 | `interactive` | boolean | No | Run in an interactive shell (see `[source]`) |
 | `offset` | string | No | Template to extract line offset |
+| `query` | boolean | No | Refresh on input changes and supply `TV_QUERY` (default: false) |
 | `cached` | boolean | No | Cache preview output per entry (default: true) |
 
 Preview panel header and footer templates are set in `[ui.preview_panel]`, not here.
@@ -169,6 +203,27 @@ command = "bat -n --color=always '{}'"
 command = ["bat -n --color=always '{}'", "cat '{}'", "xxd '{}' | head -100"]
 # Press Ctrl+F to cycle between preview commands
 ```
+
+### Query-aware Previews
+
+Set `preview.query = true` (or pass `--preview-query`) to refresh when the input
+changes even if the selected entry is unchanged. The command receives the exact
+input in `TV_QUERY` using the same environment-only transport as query-aware
+sources. The two options are independent.
+
+```toml
+[preview]
+command = 'my-preview-helper {}'
+query = true
+cached = true
+```
+
+Query-aware previews wait for 120 ms of stable selection/input. Their cache keys
+include the command and query, and late results for another entry, query or preview
+command are discarded. Failed, expired or timed-out requests can be retried while
+the selection remains unchanged. Entry templates, preview timeout and normal
+preview caching remain available. With `query = false`, previews keep their
+existing selection-driven behaviour.
 
 ### With Environment Variables
 

@@ -84,6 +84,7 @@ impl Ord for Request {
 pub struct Ticket {
     entry: Entry,
     timestamp: Instant,
+    query: Option<String>,
 }
 
 impl PartialOrd for Ticket {
@@ -104,7 +105,13 @@ impl Ticket {
         Self {
             entry,
             timestamp: Instant::now(),
+            query: None,
         }
+    }
+
+    pub fn with_query(mut self, query: Option<String>) -> Self {
+        self.query = query;
+        self
     }
 
     fn age(&self) -> Duration {
@@ -115,6 +122,7 @@ impl Ticket {
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct Preview {
     pub entry_raw: String,
+    pub query: Option<String>,
     pub formatted_command: String,
     pub title: String,
     // NOTE: this does couple the previewer with ratatui but allows
@@ -135,6 +143,7 @@ impl Default for Preview {
     fn default() -> Self {
         Self {
             entry_raw: EMPTY_STRING.to_string(),
+            query: None,
             formatted_command: EMPTY_STRING.to_string(),
             title: DEFAULT_PREVIEW_TITLE.to_string(),
             content: Arc::new(Text::from(EMPTY_STRING)),
@@ -162,6 +171,7 @@ impl Preview {
     ) -> Self {
         Self {
             entry_raw,
+            query: None,
             formatted_command,
             title: title.to_string(),
             content: displayable_content,
@@ -179,6 +189,7 @@ pub struct Previewer {
     requests_tx: UnboundedSender<Request>,
     requests_rx: UnboundedReceiver<Request>,
     last_job_entry: Option<Entry>,
+    last_job_query: Option<String>,
     command: CommandSpec,
     /// The current cycle index for commands with multiple variants.
     cycle_index: usize,
@@ -212,6 +223,7 @@ impl Previewer {
             requests_tx,
             requests_rx,
             last_job_entry: None,
+            last_job_query: None,
             command: command.clone(),
             cycle_index: 0,
             title_template,
@@ -237,12 +249,13 @@ impl Previewer {
                         }
                         let results_handle = self.results.clone();
                         self.last_job_entry = Some(ticket.entry.clone());
+                        self.last_job_query = ticket.query.clone();
                         let preview_command = self.command.clone();
                         let cache = self.cache.clone();
                         let offset_expr = self.offset_expr.clone();
                         let title_template = self.title_template.clone();
                         let footer_template = self.footer_template.clone();
-                        let job = spawn(try_preview(
+                        let job = spawn(try_preview_with_query(
                             preview_command,
                             self.cycle_index,
                             title_template,
@@ -251,6 +264,7 @@ impl Previewer {
                             ticket.entry,
                             results_handle,
                             cache,
+                            ticket.query,
                         ));
                         let abort_handle = job.abort_handle();
                         match timeout(self.config.job_timeout, job).await {
@@ -306,9 +320,10 @@ impl Previewer {
         self.cycle_index = (self.cycle_index + 1) % self.command.inner.len();
         // re-request preview for the last entry if any
         if let Some(entry) = &self.last_job_entry {
-            let _ = self
-                .requests_tx
-                .send(Request::Preview(Ticket::new(entry.clone())));
+            let _ = self.requests_tx.send(Request::Preview(
+                Ticket::new(entry.clone())
+                    .with_query(self.last_job_query.clone()),
+            ));
         }
     }
 }
@@ -384,16 +399,44 @@ pub async fn try_preview(
     results_handle: UnboundedSender<Preview>,
     cache: Option<Arc<Mutex<Cache>>>,
 ) -> Result<()> {
+    try_preview_with_query(
+        command,
+        cycle_index,
+        title_template,
+        footer_template,
+        offset_expr,
+        entry,
+        results_handle,
+        cache,
+        None,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn try_preview_with_query(
+    command: CommandSpec,
+    cycle_index: usize,
+    title_template: Option<Template>,
+    footer_template: Option<Template>,
+    offset_expr: Option<Template>,
+    entry: Entry,
+    results_handle: UnboundedSender<Preview>,
+    cache: Option<Arc<Mutex<Cache>>>,
+    query: Option<String>,
+) -> Result<()> {
     let preview_count = command.inner.len();
     let formatted_command =
         command.get_nth(cycle_index).template().format(&entry.raw)?;
 
+    let cache_key = serde_json::to_string(&(&formatted_command, &query))?;
+
     // Check if the entry is already cached
     if let Some(cache) = &cache
-        && let Some(text) = cache.lock().get(&formatted_command)
+        && let Some(text) = cache.lock().get(&cache_key)
     {
         trace!("Preview for command '{}' found in cache", formatted_command);
-        let preview = build_preview_from_text(
+        let mut preview = build_preview_from_text(
             &formatted_command,
             &entry,
             text,
@@ -403,6 +446,7 @@ pub async fn try_preview(
             cycle_index,
             preview_count,
         )?;
+        preview.query = query;
         results_handle.send(preview).with_context(
             || "Failed to send cached preview result to main thread.",
         )?;
@@ -420,6 +464,9 @@ pub async fn try_preview(
     let mut tokio_command = TokioCommand::from(shell_cmd);
     // Ensure the child process is killed if this task is dropped/aborted
     tokio_command.kill_on_drop(true);
+    if let Some(query) = &query {
+        tokio_command.env("TV_QUERY", query);
+    }
     let child = tokio_command.output().await?;
 
     let mut text = if child.status.success() {
@@ -438,9 +485,9 @@ pub async fn try_preview(
 
     let text = Arc::new(text);
     if let Some(cache) = &cache {
-        cache.lock().insert(&formatted_command, &text);
+        cache.lock().insert(&cache_key, &text);
     }
-    let preview = build_preview_from_text(
+    let mut preview = build_preview_from_text(
         &formatted_command,
         &entry,
         text,
@@ -450,6 +497,7 @@ pub async fn try_preview(
         cycle_index,
         preview_count,
     )?;
+    preview.query = query;
     results_handle
         .send(preview)
         .with_context(|| "Failed to send preview result to main thread.")
@@ -462,6 +510,7 @@ mod tests {
     fn preview_request(name: &str, age_ms: u64) -> Request {
         Request::Preview(Ticket {
             entry: Entry::new(name.to_string()),
+            query: None,
             timestamp: Instant::now()
                 .checked_sub(Duration::from_millis(age_ms))
                 .unwrap(),
@@ -492,3 +541,6 @@ mod tests {
         assert!(matches!(max, Request::Shutdown));
     }
 }
+
+#[cfg(all(test, unix))]
+mod query_tests;

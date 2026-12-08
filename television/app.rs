@@ -426,6 +426,7 @@ impl App {
                     rendering_task.await?.expect("Rendering task failed");
                 }
 
+                self.television.stop_query_sources().await;
                 return Ok(AppOutput::new(action_outcome));
             }
         }

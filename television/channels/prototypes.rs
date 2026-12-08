@@ -276,6 +276,7 @@ impl ChannelPrototype {
                 requirements: vec![],
             },
             source: SourceSpec {
+                query: false,
                 command: CommandSpec {
                     inner: vec![
                         Template::parse(command)
@@ -383,7 +384,14 @@ impl BinaryRequirement {
 }
 
 #[derive(Debug, Clone, Default, serde::Deserialize, serde::Serialize)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "independent channel configuration switches"
+)]
 pub struct SourceSpec {
+    /// Delegate query matching to the source command using `TV_QUERY`.
+    #[serde(default)]
+    pub query: bool,
     #[serde(flatten)]
     pub command: CommandSpec,
     #[serde(deserialize_with = "deserialize_entry_delimiter", default)]
@@ -429,6 +437,9 @@ where
 
 #[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
 pub struct PreviewSpec {
+    /// Refresh on query changes and supply `TV_QUERY` to the preview command.
+    #[serde(default)]
+    pub query: bool,
     #[serde(flatten)]
     pub command: CommandSpec,
     #[serde(default)]
@@ -453,6 +464,7 @@ impl PreviewSpec {
             command,
             offset,
             cached: cached_default(),
+            query: false,
         }
     }
 
@@ -470,6 +482,7 @@ impl PreviewSpec {
             },
             offset: None,
             cached: cached_default(),
+            query: false,
         }
     }
 }

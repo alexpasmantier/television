@@ -47,6 +47,9 @@ Source:
           
           Example: `find . -name '*.rs'`
 
+      --source-query
+          Reload the source on query changes, passing `TV_QUERY` in its environment. The source performs matching; sorting is controlled by the usual channel options
+
       --ansi
           Whether tv should extract and parse ANSI style codes from the source command output.
           
@@ -99,6 +102,9 @@ Preview:
           option.
           Example: "echo {0} {1}" will split the entry by the delimiter and pass
           the first two fields to the command.
+
+      --preview-query
+          Refresh the preview on query changes, passing `TV_QUERY` in its environment
 
       --preview-header <STRING>
           Preview header template
