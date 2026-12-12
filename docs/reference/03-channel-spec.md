@@ -134,10 +134,14 @@ command = "docker ps"
 
 ### Custom Delimiter
 
+For a NUL-separated command, use a TOML literal string so Television receives
+the backslash and zero. A double-quoted TOML string does not recognize `\0`
+as an escape.
+
 ```toml
 [source]
 command = "find . -print0"
-entry_delimiter = "\0"  # Null-byte separated
+entry_delimiter = '\0'  # Null-byte separated
 ```
 
 ## [preview]
