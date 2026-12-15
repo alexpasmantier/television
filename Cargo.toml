@@ -37,7 +37,7 @@ better-panic = "0.3"
 signal-hook = "0.4"
 human-panic = "2.0"
 parking_lot = "0.12"
-toml = "0.9"
+toml = "1.2"
 lazy-regex = { version = "3.4", features = ["lite"], default-features = false }
 ansi-to-tui = "8.0"
 walkdir = "2.5"
