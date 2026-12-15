@@ -60,10 +60,10 @@ frizbee = "0.13"
 
 # target specific dependencies
 [target.'cfg(target_os = "macos")'.dependencies]
-crossterm = { version = "0.28.1", features = ["serde", "use-dev-tty"] }
+crossterm = { version = "0.29.0", features = ["serde", "use-dev-tty"] }
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
-crossterm = { version = "0.28", features = ["serde"] }
+crossterm = { version = "0.29", features = ["serde"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
