@@ -875,7 +875,16 @@ version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c3086ffd0a7160f58f988c74173a002e255da505a114e2f5425acb1eaab2b8ac"
 dependencies = [
- "vt-push-parser",
+ "vt-push-parser 0.13.1",
+]
+
+[[package]]
+name = "fast-strip-ansi"
+version = "0.16.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6d5cb849f0008a2a97aaf760c3c4b69da30f511d92e1807b2142c6fdcb92dce0"
+dependencies = [
+ "vt-push-parser 0.16.0",
 ]
 
 [[package]]
@@ -2625,7 +2634,7 @@ dependencies = [
  "clap",
  "clap_mangen",
  "dashmap",
- "fast-strip-ansi",
+ "fast-strip-ansi 0.13.1",
  "memchr",
  "once_cell",
  "parking_lot",
@@ -2731,7 +2740,7 @@ dependencies = [
  "criterion",
  "crossterm 0.28.1",
  "directories",
- "fast-strip-ansi",
+ "fast-strip-ansi 0.16.0",
  "frizbee",
  "human-panic",
  "lazy-regex",
@@ -2755,7 +2764,7 @@ dependencies = [
  "tracing-subscriber",
  "unicode-width",
  "ureq",
- "vt-push-parser",
+ "vt-push-parser 0.13.1",
  "walkdir",
  "which",
  "winapi-util",
@@ -3230,6 +3239,15 @@ checksum = "cdbf39d53c5a50cad8119d9cde929ecd208764e8d8d1626486b8929cbcd5f0e7"
 dependencies = [
  "hex",
  "smallvec",
+]
+
+[[package]]
+name = "vt-push-parser"
+version = "0.16.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "92bff7a60514e8f2ca343c549aaa236014dad47b668c1bc1cf8eb5928239f05e"
+dependencies = [
+ "hex",
 ]
 
 [[package]]
