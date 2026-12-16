@@ -7,7 +7,9 @@ use crate::{
         Keybindings, get_config_dir, get_data_dir, merge_keybindings,
         ui::{BorderType, Padding},
     },
-    errors::{cli_parsing_error_exit, unknown_channel_exit},
+    errors::{
+        cli_parsing_error_exit, should_colorize_stderr, unknown_channel_exit,
+    },
     event::Key,
     screen::layout::{InputPosition, Orientation},
     utils::paths::expand_tilde,
@@ -15,7 +17,6 @@ use crate::{
 use anyhow::{Result, anyhow};
 use clap::CommandFactory;
 use clap::error::ErrorKind;
-use colored::Colorize;
 use rustc_hash::FxHashMap;
 use std::{
     io::{Write, stdout},
@@ -236,10 +237,18 @@ pub fn post_process(
         && (cable.has_channel(ch) || !Path::new(ch).exists())
     {
         let mut cmd = Cli::command();
-        let arg1 = "'--autocomplete-prompt <STRING>'".yellow();
-        let arg2 = "'[CHANNEL]'".yellow();
-        let msg =
-            format!("The argument {} cannot be used with {}", arg1, arg2);
+        let colorize = should_colorize_stderr();
+        let arg1 = if colorize {
+            "\x1b[33m'--autocomplete-prompt <STRING>'\x1b[0m"
+        } else {
+            "'--autocomplete-prompt <STRING>'"
+        };
+        let arg2 = if colorize {
+            "\x1b[33m'[CHANNEL]'\x1b[0m"
+        } else {
+            "'[CHANNEL]'"
+        };
+        let msg = format!("The argument {arg1} cannot be used with {arg2}");
         cmd.error(ErrorKind::ArgumentConflict, msg).exit();
     }
 

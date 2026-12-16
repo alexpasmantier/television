@@ -339,3 +339,56 @@ async fn test_app_does_not_exit_when_select_1_and_more_than_one_result() {
 
     assert!(output.is_err());
 }
+
+#[test]
+fn test_unknown_channel_stderr_color_controls() {
+    let bin = env!("CARGO_BIN_EXE_tv");
+    let temp = tempfile::tempdir().expect("failed to create temp dir");
+    let config_file = temp.path().join("config.toml");
+    std::fs::write(&config_file, "").expect("failed to write empty config");
+    let cable_dir = temp.path().join("cable");
+    std::fs::create_dir(&cable_dir).expect("failed to create cable dir");
+
+    let base_cmd = || {
+        let mut cmd = std::process::Command::new(bin);
+        cmd.arg("--config-file")
+            .arg(&config_file)
+            .arg("--cable-dir")
+            .arg(&cable_dir)
+            .arg("channel_does_not_exist")
+            .current_dir(temp.path())
+            .env_remove("NO_COLOR")
+            .env_remove("CLICOLOR")
+            .env_remove("CLICOLOR_FORCE");
+        cmd
+    };
+
+    // Piped stderr should not emit raw ANSI escape sequences by default.
+    let plain = base_cmd().output().expect("failed to execute tv");
+    assert_eq!(plain.status.code(), Some(1));
+    let plain_err = String::from_utf8_lossy(&plain.stderr);
+    assert!(plain_err.contains("Channel not found: channel_does_not_exist"));
+    assert!(!plain_err.contains("\x1b["));
+
+    // NO_COLOR disables ANSI sequences on stderr.
+    let no_color = base_cmd()
+        .env("NO_COLOR", "1")
+        .output()
+        .expect("failed to execute tv");
+    assert_eq!(no_color.status.code(), Some(1));
+    let no_color_err = String::from_utf8_lossy(&no_color.stderr);
+    assert!(!no_color_err.contains("\x1b["));
+
+    // CLICOLOR_FORCE=1 forces ANSI sequences even when stderr is piped.
+    let forced = base_cmd()
+        .env("CLICOLOR_FORCE", "1")
+        .output()
+        .expect("failed to execute tv");
+    assert_eq!(forced.status.code(), Some(1));
+    let forced_err = String::from_utf8_lossy(&forced.stderr);
+    assert!(forced_err.contains("\x1b[31mchannel_does_not_exist\x1b[0m"));
+    assert!(
+        forced_err.contains("\x1b[34mtv update-channels [--force]\x1b[0m")
+    );
+    assert!(forced_err.contains("\x1b[34mtv --help\x1b[0m"));
+}
