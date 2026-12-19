@@ -86,6 +86,20 @@ tv files
 tv --source-command 'fd -t f .' --preview-command 'bat -n --color=always {}' --preview-size 70
 ```
 
+### Change directory with `git-repos`
+
+On Unix, the default `git-repos` channel binds <kbd>Shift</kbd>+<kbd>Enter</kbd> to an action that starts a new shell in the selected repository. It uses `$SHELL`, which can be different from your current shell.
+
+To stay in your current Bash session, bind <kbd>Enter</kbd> to return the selected path and let Bash change directories:
+
+```sh
+if repo=$(tv git-repos --keybindings='enter="confirm_selection"') && [ -n "$repo" ]; then
+  cd -- "$repo"
+fi
+```
+
+Quoting the path keeps names with spaces intact. Canceling the picker leaves your current directory unchanged.
+
 ## Creating your own channels
 
 Create a new TOML file in your cable directory:
