@@ -2,8 +2,14 @@ use anyhow::Result;
 use colored::Colorize;
 use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
 use std::path::Path;
+use std::sync::LazyLock;
 use tracing::debug;
-use ureq::{RequestBuilder, get, http::HeaderValue, typestate::WithoutBody};
+use ureq::{
+    Agent, RequestBuilder,
+    http::HeaderValue,
+    tls::{RootCerts, TlsConfig},
+    typestate::WithoutBody,
+};
 
 use crate::{
     cable::{CABLE_DIR_NAME, CHANNEL_FILE_FORMAT},
@@ -36,8 +42,23 @@ enum NodeType {
 const GITHUB_API_BASE_URL: &str =
     "https://api.github.com/repos/alexpasmantier/television/contents/";
 
+// Verify GitHub's certificate against the system trust store so that custom
+// CAs (e.g. corporate TLS proxies) installed on the machine are honored.
+// Proxy settings still come from the environment, as with `ureq::get`.
+static GH_AGENT: LazyLock<Agent> = LazyLock::new(|| {
+    Agent::config_builder()
+        .tls_config(
+            TlsConfig::builder()
+                .root_certs(RootCerts::PlatformVerifier)
+                .build(),
+        )
+        .build()
+        .into()
+});
+
 fn make_gh_request(url: &str) -> Result<RequestBuilder<WithoutBody>> {
-    let mut request = get(url).header("User-Agent", "television-client");
+    let mut request =
+        GH_AGENT.get(url).header("User-Agent", "television-client");
 
     let headers = request.headers_mut().unwrap();
     if let Ok(token) = std::env::var("GITHUB_TOKEN") {
