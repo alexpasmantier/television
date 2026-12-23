@@ -166,6 +166,22 @@ For all shells you'll have to restart it (or similar) to integrate the changes.
 
 ### Recipes
 
+#### Use a fixed picker height
+
+The generated shell integration uses `--inline`, so the picker height depends on the
+space below the current prompt. To request a consistent number of lines, save and
+source a local copy of the integration script as described above. Replace `--inline`
+with `--height 15` in the `tv` calls for history search and smart autocompletion.
+For example, in the Bash history widget:
+
+```bash
+output=$(tv bash-history --no-status-bar --input "$current_prompt" --height 15)
+```
+
+Use a height that fits your terminal, and replace the flag rather than adding
+`--height` alongside `--inline`: the two flags are mutually exclusive. Reload the
+modified integration script or restart the shell to apply the change.
+
 #### Automatically executing selection
 
 Edit the `~/.config/television/shell/integration.zsh` file.
