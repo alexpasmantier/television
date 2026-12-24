@@ -1,6 +1,8 @@
-//! Subcommands: `--version`, `list-channels`, `init`.
+//! Subcommands: `--version`, `list-channels`, `check-channel`, `init`.
 
 use std::{io, process::Stdio};
+
+use tempfile::tempdir;
 
 use crate::common::*;
 
@@ -133,4 +135,186 @@ fn test_init_shell_broken_pipe() -> io::Result<()> {
     );
 
     Ok(())
+}
+
+/// Run `tv` with the repository's local config and cable directory, without a
+/// pty, and collect its output.
+fn run_tv_with_local_cable(args: &[&str]) -> std::process::Output {
+    tv_command()
+        .args(LOCAL_CONFIG_AND_CABLE)
+        .args(args)
+        .output()
+        .expect("failed to run tv")
+}
+
+/// Tests that `tv check-channel <name>` accepts a valid registered channel.
+#[test]
+fn test_check_channel_valid_registered_channel() {
+    let out = run_tv_with_local_cable(&["check-channel", "files"]);
+
+    assert!(
+        out.status.success(),
+        "expected success, got {:?}\nstderr: {}",
+        out.status,
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.contains("channel 'files' is valid"),
+        "unexpected stdout: {stdout}"
+    );
+}
+
+/// Tests that `tv check-channel <file>` accepts a valid channel TOML file.
+#[test]
+fn test_check_channel_valid_file() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("my-channel.toml");
+    std::fs::write(
+        &path,
+        r#"
+[metadata]
+name = "my-channel"
+
+[source]
+command = "echo hello"
+
+[actions.edit]
+command = "echo editing '{}'"
+
+[keybindings]
+enter = "actions:edit"
+"#,
+    )
+    .unwrap();
+
+    let out =
+        run_tv_with_local_cable(&["check-channel", path.to_str().unwrap()]);
+
+    assert!(
+        out.status.success(),
+        "expected success, got {:?}\nstderr: {}",
+        out.status,
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.contains("channel 'my-channel' is valid"),
+        "unexpected stdout: {stdout}"
+    );
+}
+
+/// Tests that an undefined action reference makes `tv check-channel` fail.
+#[test]
+fn test_check_channel_invalid_action_reference_exits_nonzero() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("broken.toml");
+    std::fs::write(
+        &path,
+        r#"
+[metadata]
+name = "broken"
+
+[source]
+command = "echo hello"
+
+[keybindings]
+enter = "actions:missing"
+"#,
+    )
+    .unwrap();
+
+    let out =
+        run_tv_with_local_cable(&["check-channel", path.to_str().unwrap()]);
+
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("channel 'broken' is invalid"),
+        "unexpected stderr: {stderr}"
+    );
+    assert!(
+        stderr.contains(
+            "keybinding 'enter' references undefined action 'actions:missing'"
+        ),
+        "unexpected stderr: {stderr}"
+    );
+}
+
+/// Tests that a channel missing a required field makes `tv check-channel`
+/// fail.
+#[test]
+fn test_check_channel_missing_required_field_exits_nonzero() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("no-source.toml");
+    std::fs::write(
+        &path,
+        r#"
+[metadata]
+name = "no-source"
+"#,
+    )
+    .unwrap();
+
+    let out =
+        run_tv_with_local_cable(&["check-channel", path.to_str().unwrap()]);
+
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    // The channel name cannot be recovered from a file that fails to parse,
+    // so the path is reported instead.
+    assert!(
+        stderr.contains("is invalid:"),
+        "unexpected stderr: {stderr}"
+    );
+    assert!(
+        stderr.contains("missing field `source`"),
+        "unexpected stderr: {stderr}"
+    );
+}
+
+/// Tests that `tv check-channel` never executes the channel's source, preview
+/// or action commands.
+#[test]
+fn test_check_channel_does_not_run_commands() {
+    let dir = tempdir().unwrap();
+    let sentinel = dir.path().join("ran");
+    let path = dir.path().join("side-effects.toml");
+    let sentinel_arg = sentinel.display();
+    std::fs::write(
+        &path,
+        format!(
+            r#"
+[metadata]
+name = "side-effects"
+
+[source]
+command = "echo ran > '{sentinel_arg}'"
+
+[preview]
+command = "echo ran > '{sentinel_arg}'"
+
+[actions.evil]
+command = "echo ran > '{sentinel_arg}'"
+
+[keybindings]
+enter = "actions:evil"
+"#
+        ),
+    )
+    .unwrap();
+
+    let out =
+        run_tv_with_local_cable(&["check-channel", path.to_str().unwrap()]);
+
+    assert!(
+        out.status.success(),
+        "expected success, got {:?}\nstderr: {}",
+        out.status,
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        !sentinel.exists(),
+        "checking a channel must not run its source, preview or action commands"
+    );
 }
