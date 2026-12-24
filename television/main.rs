@@ -11,7 +11,7 @@ use television::config::shell_integration::ShellIntegrationConfig;
 use television::{
     app::App,
     cable::{Cable, load_cable},
-    channels::prototypes::ChannelPrototype,
+    channels::{prototypes::ChannelPrototype, validation::check_channel},
     cli::{
         args::{Cli, Command},
         guess_channel_from_prompt, list_channels, post_process,
@@ -176,6 +176,20 @@ pub fn handle_subcommand(
         Command::UpdateChannels { force } => {
             update_local_channels(force)?;
             exit(0);
+        }
+        Command::CheckChannel { channel } => {
+            let check = check_channel(channel, cable);
+            if check.is_valid() {
+                let name = check.name.as_deref().unwrap_or(channel);
+                println!("channel '{name}' is valid");
+                exit(0);
+            }
+            let label = check.name.as_deref().unwrap_or(channel);
+            eprintln!("channel '{label}' is invalid:");
+            for error in &check.errors {
+                eprintln!("  - {error}");
+            }
+            exit(1);
         }
     }
 }

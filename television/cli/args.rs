@@ -719,6 +719,20 @@ pub enum Command {
         #[arg(long, default_value = "false")]
         force: bool,
     },
+    /// Validates a channel definition without running it.
+    ///
+    /// `<CHANNEL>` is either the name of a registered channel or the path to
+    /// a channel TOML file (e.g. `tv check-channel ./my-channel.toml`).
+    ///
+    /// The definition is parsed and checked for syntax errors, missing
+    /// required fields and keybindings that reference undefined actions. No
+    /// source, preview or action command is ever run and the command exits
+    /// with a non-zero status when the definition is invalid.
+    CheckChannel {
+        /// A registered channel name or the path to a channel TOML file.
+        #[arg(value_name = "CHANNEL")]
+        channel: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, ValueEnum)]

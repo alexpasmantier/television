@@ -4,3 +4,4 @@ pub mod entry;
 pub mod entry_processor;
 pub mod prototypes;
 pub mod remote_control;
+pub mod validation;
