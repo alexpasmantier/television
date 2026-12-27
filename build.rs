@@ -13,9 +13,12 @@ fn build_man_page() -> std::io::Result<()> {
     let mut buffer = Vec::<u8>::default();
     man.render(&mut buffer)?;
 
+    // OUT_DIR is <target>/<profile>/build/..., with a depth that depends on
+    // the Cargo version
     let out_path = out_dir
         .ancestors()
-        .nth(4)
+        .skip_while(|dir| !dir.ends_with("build"))
+        .nth(2)
         .unwrap()
         .join("assets")
         .join("tv.1");
