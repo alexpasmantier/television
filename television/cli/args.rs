@@ -628,6 +628,23 @@ pub struct Cli {
     /// The keybindings are specified as a semicolon separated list of keybinding
     /// expressions using the configuration file formalism.
     ///
+    /// Built-in action names (use snake_case):
+    ///
+    /// Navigation: select_next_entry, select_prev_entry, select_next_page, select_prev_page.
+    /// Selection: toggle_selection, toggle_selection_all, confirm_selection, select_and_exit,
+    /// copy_entry_to_clipboard.
+    /// Input: delete_prev_char, delete_prev_word, delete_next_char, delete_line,
+    /// go_to_prev_char, go_to_next_char, go_to_input_start, go_to_input_end.
+    /// Preview: scroll_preview_up, scroll_preview_down, scroll_preview_half_page_up,
+    /// scroll_preview_half_page_down.
+    /// Panels: toggle_remote_control, toggle_action_picker, toggle_help, toggle_status_bar,
+    /// toggle_preview, toggle_layout.
+    /// Channel and history: cycle_sources, cycle_previews, reload_source, select_prev_history,
+    /// select_next_history.
+    /// Application: quit, no_op.
+    ///
+    /// Use actions:NAME for a custom action defined in the channel.
+    ///
     /// Example: `tv --keybindings='esc="quit";down="select_next_entry";ctrl-j="select_next_entry"'`
     #[arg(
         short,
