@@ -1,4 +1,4 @@
-use std::{thread::sleep, time::Duration};
+use std::time::Duration;
 
 use crate::{
     action::{Action, CUSTOM_ACTION_PREFIX},
@@ -53,6 +53,8 @@ pub struct App {
     ui_state_tx: mpsc::UnboundedSender<UiState>,
     /// Render task handle
     render_task: Option<tokio::task::JoinHandle<Result<()>>>,
+    /// Event loop task handle
+    event_loop_task: Option<tokio::task::JoinHandle<()>>,
     /// Watch timer task handle for periodic reloading
     watch_timer_task: Option<tokio::task::JoinHandle<()>>,
     /// Global history for selected entries
@@ -172,6 +174,7 @@ impl App {
             ui_state_rx,
             ui_state_tx,
             render_task: None,
+            event_loop_task: None,
             watch_timer_task: None,
             history,
             frecency,
@@ -340,6 +343,7 @@ impl App {
                 EventLoop::new(self.television.merged_config.tick_rate);
             self.event_rx = event_loop.rx;
             self.event_control_tx = event_loop.control_tx;
+            self.event_loop_task = Some(event_loop.handle);
         }
         // Note: In headless mode without auto-selection (used in tests),
         // events are controlled manually via the action channel.
@@ -382,35 +386,43 @@ impl App {
             // It's important that this shouldn't block if no actions are available
             action_outcome = self.handle_actions(&mut action_buf).await?;
 
-            if self.television.merged_config.select_1
-                && !self.television.channel.running()
-                && self.television.channel.result_count() == 1
-            {
-                // If `self.select_1` is true, the channel is not running, and there is
-                // only one matched entry available, automatically select it.
-                if let Some(outcome) = self.maybe_select_1() {
-                    action_outcome = outcome;
+            if !self.should_quit {
+                if self.television.merged_config.select_1
+                    && !self.television.channel.running()
+                    && self.television.channel.result_count() == 1
+                {
+                    // If `self.select_1` is true, the channel is not running, and there is
+                    // only one matched entry available, automatically select it.
+                    if let Some(outcome) = self.maybe_select_1() {
+                        action_outcome = outcome;
+                    }
+                } else if self.television.merged_config.take_1
+                    && !self.television.channel.running()
+                {
+                    // If `take_1` is true and the channel has finished loading,
+                    // automatically take the first entry regardless of count.
+                    // If there are no entries, exit with None.
+                    action_outcome = self.maybe_take_1();
+                } else if self.television.merged_config.take_1_fast
+                    && (!self.television.results_picker.entries.is_empty()
+                        || !self.television.channel.running())
+                {
+                    // `take_1_fast`: pick the first entry that becomes available, even if the channel
+                    // is still loading.
+                    action_outcome = self.maybe_take_1();
                 }
-            } else if self.television.merged_config.take_1
-                && !self.television.channel.running()
-            {
-                // If `take_1` is true and the channel has finished loading,
-                // automatically take the first entry regardless of count.
-                // If there are no entries, exit with None.
-                action_outcome = self.maybe_take_1();
-            } else if self.television.merged_config.take_1_fast
-                && (!self.television.results_picker.entries.is_empty()
-                    || !self.television.channel.running())
-            {
-                // `take_1_fast`: pick the first entry that becomes available, even if the channel
-                // is still loading.
-                action_outcome = self.maybe_take_1();
             }
 
             if self.should_quit {
-                // send a termination signal to the event loop
+                self.stop_watch_timer();
+                // Stop the event loop and wait for it to finish before exiting
+                // or handing console input to an `execute` action child process.
                 if !headless {
-                    self.event_control_tx.send(ControlEvent::Abort)?;
+                    let _ = self.event_control_tx.send(ControlEvent::Abort);
+                    if let Some(event_loop_task) = self.event_loop_task.take()
+                    {
+                        let _ = event_loop_task.await;
+                    }
                 }
 
                 if let Err(e) = self.history.save_to_file() {
@@ -424,6 +436,21 @@ impl App {
                 // wait for the rendering task to finish
                 if let Some(rendering_task) = self.render_task.take() {
                     rendering_task.await?.expect("Rendering task failed");
+                }
+
+                if let ActionOutcome::ExternalAction(action_spec, entries) =
+                    action_outcome
+                {
+                    execute_action(&action_spec, &entries).map_err(|e| {
+                        error!("Failed to execute external action: {}", e);
+                        anyhow::anyhow!(
+                            "Failed to execute external action: {}",
+                            e
+                        )
+                    })?;
+                    // On Windows `execute_action` spawns and waits rather than
+                    // replacing the process; exit cleanly once the child ends.
+                    return Ok(AppOutput::new(ActionOutcome::None));
                 }
 
                 return Ok(AppOutput::new(action_outcome));
@@ -638,10 +665,18 @@ impl App {
                                     }
                                     // clean up and exit the TUI and execute the action
                                     ExecutionMode::Execute => {
-                                        self.run_external_command_execute(
-                                            &action_spec,
-                                            &selected_entries,
-                                        )?;
+                                        self.should_quit = true;
+                                        if !self.render_tx.is_closed() {
+                                            let _ = self
+                                                .render_tx
+                                                .send(RenderingTask::Quit);
+                                        }
+                                        return Ok(
+                                            ActionOutcome::ExternalAction(
+                                                action_spec,
+                                                selected_entries,
+                                            ),
+                                        );
                                     }
                                 }
                             }
@@ -704,36 +739,6 @@ impl App {
             })?;
         // resume the TUI (after the event loop so as not to produce any artifacts)
         self.render_tx.send(RenderingTask::Resume)?;
-
-        Ok(())
-    }
-
-    fn run_external_command_execute(
-        &mut self,
-        action_spec: &ActionSpec,
-        entries: &FxHashSet<Entry>,
-    ) -> Result<()> {
-        // cleanup
-        self.render_tx.send(RenderingTask::Quit)?;
-        // wait for the rendering task to finish
-        if let Some(rendering_task) = self.render_task.take() {
-            while !rendering_task.is_finished() {
-                sleep(Duration::from_millis(10));
-            }
-        }
-
-        if let Err(e) = self.history.save_to_file() {
-            error!("Failed to persist history: {}", e);
-        }
-
-        if let Err(e) = self.frecency.save_to_file() {
-            error!("Failed to persist frecency: {}", e);
-        }
-
-        execute_action(action_spec, entries).map_err(|e| {
-            error!("Failed to execute external action: {}", e);
-            anyhow::anyhow!("Failed to execute external action: {}", e)
-        })?;
 
         Ok(())
     }
