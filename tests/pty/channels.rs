@@ -51,6 +51,51 @@ test_channel! {
     test_channel_diff: "git-diff",
 }
 
+#[cfg(unix)]
+#[test]
+fn test_git_ignored_channel_shows_ignore_rule() {
+    let pt = phantom();
+    let repo = TempDir::new().unwrap();
+    let status = std::process::Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(repo.path())
+        .status()
+        .unwrap();
+    assert!(status.success());
+
+    std::fs::write(repo.path().join(".gitignore"), "*.tmp\n").unwrap();
+    std::fs::write(repo.path().join("a'quote.tmp"), "").unwrap();
+    std::fs::write(repo.path().join("visible.txt"), "").unwrap();
+
+    let s = tv_local_config_and_cable_with_args(
+        &pt,
+        &[
+            "git-ignored",
+            repo.path().to_str().unwrap(),
+            "--input",
+            "a'quote.tmp",
+        ],
+    )
+    .start()
+    .unwrap();
+
+    s.wait()
+        .text(" 1/")
+        .text("a'quote.tmp")
+        .timeout_ms(wait_timeout_ms())
+        .until()
+        .unwrap();
+    s.send().key("ctrl-s").unwrap();
+    s.wait()
+        .text(".gitignore:1: *.tmp")
+        .timeout_ms(wait_timeout_ms())
+        .until()
+        .unwrap();
+    s.send().key("enter").unwrap();
+    let output = exit_and_output(&s);
+    assert!(output.contains("a'quote.tmp [.gitignore:1: *.tmp]"));
+}
+
 #[test]
 fn test_channel_shortcuts() {
     let pt = phantom();

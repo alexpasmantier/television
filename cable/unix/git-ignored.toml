@@ -1,0 +1,19 @@
+[metadata]
+name = "git-ignored"
+description = "Browse ignored files and directories and their Git ignore rules"
+requirements = ["git", "bash"]
+
+[source]
+command = [
+  { name = "Paths", run = "git ls-files --others --ignored --exclude-standard --directory -z" },
+  { name = "Rules", run = '''git ls-files --others --ignored --exclude-standard --directory -z |
+git check-ignore --verbose --stdin -z |
+while IFS= read -r -d '' file &&
+      IFS= read -r -d '' line &&
+      IFS= read -r -d '' pattern &&
+      IFS= read -r -d '' path; do
+  printf '%s [%s:%s: %s]\0' "$path" "$file" "$line" "$pattern"
+done''' },
+]
+shell = "bash"
+entry_delimiter = "\\0"
