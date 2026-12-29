@@ -495,7 +495,7 @@ pub struct UiSpec {
     #[serde(default)]
     pub status_bar: Option<ui::StatusBarConfig>,
     #[serde(default)]
-    pub help_panel: Option<ui::HelpPanelConfig>,
+    pub help_panel: Option<HelpPanelSpec>,
     #[serde(default)]
     pub remote_control: Option<ui::RemoteControlConfig>,
 }
@@ -528,6 +528,14 @@ pub struct PreviewPanelSpec {
     pub padding: Option<Padding>,
     pub word_wrap: Option<bool>,
     pub hidden: bool,
+}
+
+#[derive(Debug, Clone, Default, serde::Deserialize, serde::Serialize)]
+#[serde(default)]
+pub struct HelpPanelSpec {
+    pub show_categories: Option<bool>,
+    pub hidden: Option<bool>,
+    pub disabled: Option<bool>,
 }
 
 pub const DEFAULT_PROTOTYPE_NAME: &str = "files";
