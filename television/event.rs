@@ -243,6 +243,7 @@ impl Display for Key {
 pub struct EventLoop {
     pub rx: mpsc::UnboundedReceiver<Event<Key>>,
     pub control_tx: mpsc::UnboundedSender<ControlEvent>,
+    pub handle: tokio::task::JoinHandle<()>,
 }
 
 struct PollFuture {
@@ -304,12 +305,13 @@ impl EventLoop {
 
         flush_existing_events();
 
-        tokio::spawn(async move {
+        let handle = tokio::spawn(async move {
             loop {
                 let delay = tokio::time::sleep(tick_interval);
                 let event_available = poll_event(tick_interval);
 
                 tokio::select! {
+                    biased;
                     // if we receive a message on the abort channel, stop the event loop
                     Some(control_event) = control_rx.recv() => {
                         match control_event {
@@ -344,6 +346,8 @@ impl EventLoop {
                             ControlEvent::Resume => {},
                         }
                     },
+                    // if the receiver dropped the channel, stop the event loop
+                    () = tx.closed() => break,
                     _ = signal::ctrl_c() => {
                         debug!("Received SIGINT");
                         tx.send(Event::Input(Key::ctrl('c'))).unwrap_or_else(|_| warn!("Unable to send Ctrl-C event"));
@@ -352,8 +356,6 @@ impl EventLoop {
                     () = delay => {
                         tx.send(Event::Tick).unwrap_or_else(|_| warn!("Unable to send Tick event"));
                     },
-                    // if the receiver dropped the channel, stop the event loop
-                    () = tx.closed() => break,
                     // if an event was received, process it
                     _ = event_available => {
                         let maybe_event = crossterm::event::read();
@@ -383,10 +385,9 @@ impl EventLoop {
         });
 
         Self {
-            //tx,
             rx,
-            //tick_rate,
             control_tx,
+            handle,
         }
     }
 }
@@ -464,5 +465,15 @@ mod tests {
     ) {
         let key = convert_raw_event_to_key(KeyEvent::new(code, modifiers));
         assert_eq!(key.text_char(), expected);
+    }
+
+    #[tokio::test]
+    async fn test_event_loop_abort_terminates_handle() {
+        let event_loop = EventLoop::new(50);
+        event_loop.control_tx.send(ControlEvent::Abort).unwrap();
+        tokio::time::timeout(Duration::from_secs(1), event_loop.handle)
+            .await
+            .expect("event loop did not terminate after Abort")
+            .unwrap();
     }
 }

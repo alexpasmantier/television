@@ -401,8 +401,6 @@ where
             debug!("Exiting terminal");
             let backend = self.terminal.backend_mut();
 
-            disable_raw_mode()?;
-
             // Move cursor to the top of the application area.
             if let Viewport::Fixed(rect) = self.viewport {
                 execute!(backend, cursor::MoveTo(0, rect.y))?;
@@ -426,6 +424,12 @@ where
             } else {
                 execute!(backend, cursor::SetCursorStyle::DefaultUserShape)?;
             }
+
+            // Disable raw mode after `DisableMouseCapture`: on Windows
+            // crossterm's `DisableMouseCapture` restores the console mode
+            // captured after `enable_raw_mode()`, which would otherwise leave
+            // the console stuck in raw mode.
+            disable_raw_mode()?;
         }
 
         Ok(())
