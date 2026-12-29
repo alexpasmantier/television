@@ -218,7 +218,7 @@ impl ConfigLayers {
             .ui
             .as_ref()
             .and_then(|ui| ui.help_panel.as_ref())
-            .is_none_or(|hp| hp.show_categories)
+            .is_none_or(|hp| hp.show_categories.unwrap_or(true))
             && self.base_config.ui.help_panel.show_categories;
 
         // CLI > channel > base config fields.
@@ -353,12 +353,14 @@ impl ConfigLayers {
                     .ui
                     .as_ref()
                     .and_then(|ui| ui.help_panel.as_ref())
-                    .is_some_and(|hp| hp.hidden)
+                    .is_some_and(|hp| hp.hidden.unwrap_or(false))
                 || self.base_config.ui.help_panel.hidden
         };
         let help_panel_disabled = self.global_cli.no_help_panel
             || self.channel.ui.as_ref().is_some_and(|ui| {
-                ui.help_panel.as_ref().is_some_and(|hp| hp.disabled)
+                ui.help_panel
+                    .as_ref()
+                    .is_some_and(|hp| hp.disabled.unwrap_or(false))
             })
             || self.base_config.ui.help_panel.disabled;
         let remote_disabled = self.global_cli.no_remote
@@ -367,7 +369,8 @@ impl ConfigLayers {
                 .ui
                 .as_ref()
                 .and_then(|ui| ui.remote_control.as_ref())
-                .is_some_and(|rc| rc.disabled);
+                .is_some_and(|rc| rc.disabled)
+            || self.base_config.ui.remote_control.disabled;
         let global_history = self.global_cli.global_history
             || self.channel.history.global_mode.unwrap_or_default()
             || self.base_config.application.global_history;
@@ -994,5 +997,35 @@ mod tests {
         assert_eq!(merged.input_bar_header, "Custom");
         // fields the CLI didn't touch still get the preset
         assert_eq!(merged.results_panel_border_type, BorderType::None);
+    }
+
+    #[test]
+    fn base_remote_disabled_and_unset_channel_help_fields_merge() {
+        let mut config = Config::default();
+        config.ui.remote_control.disabled = true;
+        config.ui.help_panel.hidden = false;
+        let prototype: ChannelPrototype = toml::from_str(
+            r#"
+            [metadata]
+            name = "test"
+            [source]
+            command = "echo 1"
+            [ui.help_panel]
+            show_categories = false
+            "#,
+        )
+        .unwrap();
+        let merged = merge_layers(
+            config,
+            prototype,
+            ChannelCli::default(),
+            GlobalCli::default(),
+        );
+        // [ui.remote_control] disabled in the base config disables remote
+        assert!(merged.remote_disabled);
+        // the channel only set show_categories: it must not force the
+        // help panel hidden over the base config's hidden = false
+        assert!(!merged.help_panel_show_categories);
+        assert!(!merged.help_panel_hidden);
     }
 }
