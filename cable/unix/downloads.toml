@@ -4,7 +4,9 @@ description = "Browse recent files in Downloads folder"
 requirements = ["fd", "bat"]
 
 [source]
-command = "fd -t f . ~/Downloads 2>/dev/null | head -200"
+# Fall back on systems without xdg-user-dir, or if it returns no directory.
+command = 'downloads=$(xdg-user-dir DOWNLOAD 2>/dev/null) && [ -n "$downloads" ] || downloads="$HOME/Downloads"; fd -t f . "$downloads" 2>/dev/null | head -200'
+shell = "bash"
 
 [preview]
 command = "bat -n --color=always '{}' 2>/dev/null || file '{}'"

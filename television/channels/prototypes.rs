@@ -1115,6 +1115,54 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn test_downloads_channel_uses_xdg_directory_with_fallback() {
+        use std::{fs, os::unix::fs::PermissionsExt, process::Command};
+
+        let prototype: ChannelPrototype =
+            from_str(include_str!("../../cable/unix/downloads.toml")).unwrap();
+        let command = prototype.source.command.get_nth(0).template().raw();
+
+        let temp = tempfile::tempdir().unwrap();
+        let bin = temp.path();
+        // Echo fd's arguments so this test does not require an installed fd.
+        let fd = bin.join("fd");
+        fs::write(&fd, "#!/bin/sh\nprintf '%s\\n' \"$@\"").unwrap();
+        fs::set_permissions(&fd, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let helper = bin.join("xdg-user-dir");
+        let path = std::env::join_paths(
+            std::iter::once(bin.to_path_buf()).chain(std::env::split_paths(
+                &std::env::var_os("PATH").unwrap_or_default(),
+            )),
+        )
+        .unwrap();
+        for (script, expected) in [
+            ("printf '%s\\n' '/tmp/Mis Descargas'", "/tmp/Mis Descargas"),
+            ("exit 1", "/tmp/test-home/Downloads"),
+            ("exit 0", "/tmp/test-home/Downloads"),
+        ] {
+            fs::write(&helper, format!("#!/bin/sh\n{script}\n")).unwrap();
+            fs::set_permissions(&helper, fs::Permissions::from_mode(0o755))
+                .unwrap();
+            let output = Command::new("bash")
+                .args(["-c", command])
+                .env("PATH", &path)
+                .env("HOME", "/tmp/test-home")
+                .output()
+                .unwrap();
+            assert!(output.status.success());
+            assert_eq!(
+                String::from_utf8(output.stdout).unwrap(),
+                format!("-t\nf\n.\n{expected}\n")
+            );
+        }
+        // The variable assignment and test syntax are Bash-compatible, not
+        // necessarily supported by the user's selected shell.
+        assert_eq!(prototype.source.command.shell, Some(Shell::Bash));
+    }
+
     #[test]
     fn test_command_spec_without_shell_uses_default() {
         let toml_data = r#"
