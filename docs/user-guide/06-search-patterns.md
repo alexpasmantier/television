@@ -39,6 +39,25 @@ fuzzily (`foo` behaves like `'foo`); all the operators above keep their
 meaning. Prefix a special character with a backslash to search for it
 literally (e.g. `\^foo`, `foo\$`, `foo\ bar`).
 
+## Case matching
+
+Tv uses smart case for each pattern in the query:
+
+- An all-lowercase pattern is case-insensitive. For example, `readme`
+  matches both `README.md` and `readme.md`.
+- A pattern containing an uppercase letter is case-sensitive. For example,
+  `README` matches `README.md` but not `readme.md` or `ReadMe.md`.
+
+This also applies to literal operators: `^readme.md$` matches all three
+spellings above, while `^README.md$` only matches `README.md`. Since smart
+case is selected per pattern, `README 'txt` matches `README.TXT`, but
+not `readme.txt`.
+
+There is currently no separate configuration switch to force a different
+case-matching mode.
+
+## Typo resistance
+
 With `--typo-resistance` (alias `--typos`, or `typo_resistance = true` in
 the config file),
 fuzzy patterns tolerate typos: each pattern gets a budget of one typo per 4
