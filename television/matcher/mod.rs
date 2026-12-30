@@ -657,6 +657,33 @@ mod tests {
         assert_eq!(collect_ids(&mut tolerant), vec![1]);
     }
 
+    /// Smart case is selected per pattern atom, including literal matchers.
+    #[test]
+    fn smart_case_matching_examples() {
+        let items = vec![
+            (0, "README.md".to_string()),
+            (1, "readme.md".to_string()),
+            (2, "ReadMe.md".to_string()),
+            (3, "README.TXT".to_string()),
+        ];
+        let mut matcher: Matcher<usize> = Matcher::new(SortStrategy::Score, 2);
+        matcher.injector().push_batch(items);
+        for (query, mut expected) in [
+            ("readme", vec![0, 1, 2, 3]),
+            ("README", vec![0, 3]),
+            ("^readme.md$", vec![0, 1, 2]),
+            ("^README.md$", vec![0]),
+            ("README 'txt", vec![3]),
+        ] {
+            matcher.find(query);
+            matcher.wait_for_idle();
+            let mut actual = collect_ids(&mut matcher);
+            actual.sort_unstable();
+            expected.sort_unstable();
+            assert_eq!(actual, expected, "query={query}");
+        }
+    }
+
     /// A lowercase query doesn't favor entries that happen to be lowercase.
     #[test]
     fn lowercase_query_ignores_case_when_ranking() {
