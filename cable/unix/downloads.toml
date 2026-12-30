@@ -4,8 +4,8 @@ description = "Browse recent files in Downloads folder"
 requirements = ["fd", "bat"]
 
 [source]
-# Fall back on systems without xdg-user-dir, or if it returns no directory.
-command = 'downloads=$(xdg-user-dir DOWNLOAD 2>/dev/null) && [ -n "$downloads" ] || downloads="$HOME/Downloads"; fd -t f . "$downloads" 2>/dev/null | head -200'
+# Keep the dedicated folder when xdg-user-dir is unavailable, empty, or returns HOME as its unset/reset value.
+command = 'downloads=$(xdg-user-dir DOWNLOAD 2>/dev/null) && [[ -n "$downloads" && "$downloads" != "$HOME" && "$downloads" != "$HOME/" && ! "$downloads" -ef "$HOME" ]] || downloads="$HOME/Downloads"; fd -t f . "$downloads" 2>/dev/null | head -200'
 shell = "bash"
 
 [preview]

@@ -1142,6 +1142,14 @@ mod tests {
             ("printf '%s\\n' '/tmp/Mis Descargas'", "/tmp/Mis Descargas"),
             ("exit 1", "/tmp/test-home/Downloads"),
             ("exit 0", "/tmp/test-home/Downloads"),
+            (
+                "printf '%s\\n' '/tmp/test-home'",
+                "/tmp/test-home/Downloads",
+            ),
+            (
+                "printf '%s\\n' '/tmp/test-home/'",
+                "/tmp/test-home/Downloads",
+            ),
         ] {
             fs::write(&helper, format!("#!/bin/sh\n{script}\n")).unwrap();
             fs::set_permissions(&helper, fs::Permissions::from_mode(0o755))
