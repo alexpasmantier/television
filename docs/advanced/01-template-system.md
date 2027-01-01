@@ -25,19 +25,26 @@ command = "cat '{}'"  # Preview the selected file
 
 ### Positional Placeholders
 
-Access parts of a delimited entry by position:
+Access space-separated fields of an entry by position:
 
 ```toml
-# Entry: "file.txt:42:error message"
+# Entry: "file.txt 42 error"
 [preview]
 command = "bat -H {1} '{0}'"  # Open file.txt, highlight line 42
 ```
 
 - `{0}`: First field (`file.txt`)
 - `{1}`: Second field (`42`)
-- `{2}`: Third field (`error message`)
+- `{2}`: Third field (`error`)
 
-The default delimiter is `' '` (space), but you can use any delimiter with `split` (see below).
+Positional placeholders always split on spaces. For an entry with another
+delimiter, such as `file.txt:42:error message`, specify the delimiter using
+`split`. In a double-quoted TOML string, escape the backslash:
+
+```toml
+[preview]
+command = "bat -H {split:\\::1} '{split:\\::0}'"  # Open file.txt, highlight line 42
+```
 
 ## The Split Operation
 
